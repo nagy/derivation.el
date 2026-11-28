@@ -304,7 +304,14 @@ usual pull path reports it."
                         (lambda (p event)
                           (derivation--command-sentinel object p event)))))
             (setf (derivation--command-process object) proc)
-            (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)))
+            (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
+            ;; `:stderr' pipes the child's stderr through a hidden process
+            ;; of its own, and that process's default sentinel appends
+            ;; "Process ... stderr finished" to the buffer it writes to.
+            ;; That text would land in the captured error message, and when
+            ;; it lands depends on scheduling, so silence the pipe.
+            (let ((pipe (get-buffer-process stderr)))
+              (when pipe (set-process-sentinel pipe #'ignore)))))
       (error
        (setf (derivation--command-done object) t
              (derivation--command-error object) (error-message-string err))))

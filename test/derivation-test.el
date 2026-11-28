@@ -412,7 +412,9 @@
     (with-current-buffer dst
       (should (equal (buffer-string) "good"))
       (should derivation--error)
-      (should (string-match "errmsg" derivation--error)))
+      ;; The captured error is the child's stderr alone: no exit line from
+      ;; the hidden process `:stderr' pipes through.
+      (should (equal derivation--error "errmsg")))
     (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation-failure-retries-same-source ()

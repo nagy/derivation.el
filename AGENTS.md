@@ -195,7 +195,10 @@ package check, which has no git.
   the next pass and not only after the next source edit.
 - Capture stderr of a failed command in a hidden, space-prefixed buffer. Set
   `derivation--error` buffer-locally in the target and show `⟳!` in the error face
-  on the mode line.
+  on the mode line. `:stderr` pipes the child's stderr through a hidden process,
+  whose default sentinel appends "Process ... stderr finished" to that buffer,
+  so `derivation--command-start` silences it: the captured message must be the
+  child's text alone, and when that line lands depends on scheduling.
 - Mark a value helper that depends on its arguments alone with
   `(declare (pure t) (side-effect-free t))`, as `derivation--command-environment`
   does. Mark a helper that reads global or object state and writes nothing with

@@ -11,22 +11,36 @@ newer, for `replace-region-contents`. License: AGPL-3.0-or-later.
 
 - `derivation.el` — single-file library, about 400 lines.
 - `test/derivation-test.el` — ERT suite, 98 tests, one file per source unit.
-- `flake.nix` — flake for non-interactive batch testing. `nix build` runs the
-  ERT suite and the formatting check. The devShell provides Emacs.
+- `flake.nix` — `nagy.emacs` config of `github:nagy/common`, which supplies
+  `melpaBuild`, the ERT run, the lint gate and the dev shell. It states nothing
+  about the package itself: version, description, licence, homepage and
+  maintainers come from the header of `derivation.el`.
 - `flake.lock` — pinned inputs.
 
 ## Build and test
 
-- `nix build` — the gate. Run before a commit.
-- `nix flake check` — the same checks.
-- `nix develop` — dev shell with a real Emacs.
-- `nix fmt` — treefmt.
-- `emacs --batch -L . -l test/derivation-test.el -f
-  ert-run-tests-batch-and-exit` — run the suite directly.
+`nix flake check` builds `checks.derivation` (the package, whose `doCheck` runs
+`test/*-test.el`), `checks.lint` (package-lint and checkdoc over the package and
+its tests) and `checks.treefmt`.
 
-Do not hand-edit the version. The flake derives `0-unstable-YYYY-MM-DD` from
-`self.lastModifiedDate`, which comes from the last commit date. Pure evaluation
-carries no timestamp, so it falls back to `0-unstable-1970-01-01`.
+- `nix flake check` — the gate. Run before you finish.
+- `nix build` — the package only; `melpaBuild` runs the ERT suite.
+- `nix fmt` — treefmt and nixfmt. Never run the formatters standalone.
+- `nix develop` — Emacs and treefmt for interactive testing.
+- Ad-hoc suite: `emacs --batch -L . -L test -l test/derivation-test.el -f
+  ert-run-tests-batch-and-exit`.
+
+The header, not the flake, owns the package fields. `;; URL:`,
+`;; SPDX-License-Identifier:` and `;; Maintainer:` feed `meta`, and
+`;; Package-Requires:` must name the Emacs the code really needs, because
+package-lint resolves every API the package calls against it. `;; Version:` and
+the last commit date give the derivation its `0.1.0-unstable-<date>` name; the
+installed `-pkg.el` keeps the MELPA date version that `melpaBuild` writes, so
+the header version never reaches a user.
+
+One suite entry, `derivation-stamp-git-tracks-head-and-worktree`, needs `git`
+on `PATH`: it runs in the dev shell and on a host with git, and skips in the
+package check, which has no git.
 
 ## Architecture
 

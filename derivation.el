@@ -16,10 +16,13 @@
 ;; License along with this file.  If not, see
 ;; <https://www.gnu.org/licenses/>.
 
-;; Author: Daniel Nagy
+;; Author: Daniel Nagy <danielnagy@posteo.de>
+;; Maintainer: Daniel Nagy <danielnagy@posteo.de>
 ;; Version: 0.1.0
 ;; Keywords: tools
-;; Package-Requires: ((emacs "27.1"))
+;; Package-Requires: ((emacs "31.1"))
+;; URL: https://github.com/nagy/derivation.el
+;; SPDX-License-Identifier: AGPL-3.0-or-later
 
 ;;; Commentary:
 
@@ -160,10 +163,11 @@ Returns non-nil if DERIVER was registered."
     removed))
 
 (defun derivation--register-kill-hooks (deriver bufs)
-  "Install a buffer-local `kill-buffer-hook' in each live buffer of BUFS.
-The hook removes DERIVER's record from `derivation--storage' and runs
-that record's cleanup function, so resources owned by the deriver are
-released when a source or target buffer dies.
+  "Install a buffer-local `kill-buffer-hook' for DERIVER in BUFS.
+The hook applies to each live buffer in BUFS: it removes DERIVER's
+record from `derivation--storage' and runs that record's cleanup
+function, so resources owned by the deriver are released when a source
+or target buffer dies.
 
 Returns a cleanup function that uninstalls the hooks; it is idempotent
 and safe to call from within the hook itself."
@@ -242,7 +246,7 @@ stderr text on failure."
   process stdout stderr stdin-file tick done output error program)
 
 (defun derivation--command-sentinel (command proc _event)
-  "Record PROC's completion in COMMAND."
+  "Record COMMAND's completion, observed on PROC."
   (when (and (eq proc (derivation--command-process command))
              (buffer-live-p (derivation--command-stdout command))
              (buffer-live-p (derivation--command-stderr command)))
@@ -462,7 +466,7 @@ The input's stamp is BUFFER's `buffer-chars-modified-tick', so the
 value updates after edits.  NAME defaults to the buffer name."
   (let ((buffer (if (bufferp buffer) buffer (get-buffer buffer))))
     (unless (buffer-live-p buffer)
-      (error "derivation-make-buffer-input: buffer is not live"))
+      (error "Derivation-make-buffer-input: buffer is not live"))
     (derivation--make-input
      (lambda ()
        (with-current-buffer buffer
@@ -479,7 +483,7 @@ propagates.  While asynchronous work runs, this signals
 `derivation--pending'; use `derivation-input-wait' to block for the
 value."
   (unless (derivation-input-p input)
-    (error "derivation-input-value: not a derivation-input: %S" input))
+    (error "Derivation-input-value: not a derivation-input: %S" input))
   (condition-case err
       (prog1 (funcall (derivation--memo-value (derivation-input-memo input)))
         (setf (derivation-input-error input) nil))
@@ -496,7 +500,7 @@ Blocks up to TIMEOUT seconds (default 30) by pumping process output.
 Use this only when you need the value now; derivations and process
 specs should let `derivation--pending' propagate instead."
   (unless (derivation-input-p input)
-    (error "derivation-input-wait: not a derivation-input: %S" input))
+    (error "Derivation-input-wait: not a derivation-input: %S" input))
   (let ((deadline (time-add (current-time) (or timeout 30)))
         (value nil)
         (done nil))
@@ -507,14 +511,14 @@ specs should let `derivation--pending' propagate instead."
         (derivation--pending
          (accept-process-output nil 0.05))))
     (unless done
-      (error "derivation-input-wait: timed out waiting for %S"
+      (error "Derivation-input-wait: timed out waiting for %S"
              (or (derivation-input-name input) input)))
     value))
 
 (defun derivation-input-dirty-p (input)
   "Return non-nil when INPUT's stamp changed since the last pull."
   (unless (derivation-input-p input)
-    (error "derivation-input-dirty-p: not a derivation-input: %S" input))
+    (error "Derivation-input-dirty-p: not a derivation-input: %S" input))
   (funcall (derivation--memo-dirtyp (derivation-input-memo input))))
 
 (defun derivation-input-invalidate (input)
@@ -523,7 +527,7 @@ The next `derivation-input-value' pulls again.
 
 Returns INPUT, so calls chain."
   (unless (derivation-input-p input)
-    (error "derivation-input-invalidate: not a derivation-input: %S" input))
+    (error "Derivation-input-invalidate: not a derivation-input: %S" input))
   (cl-incf (derivation-input-generation input))
   input)
 
@@ -538,7 +542,7 @@ STAMPS are zero-argument functions.  The result returns a list of
 their values, so it is `equal'-comparable."
   (dolist (stamp stamps)
     (unless (functionp stamp)
-      (error "derivation-stamp-or: not a stamp: %S" stamp)))
+      (error "Derivation-stamp-or: not a stamp: %S" stamp)))
   (lambda () (mapcar #'funcall stamps)))
 
 (defun derivation-stamp-mtime (file)
@@ -554,7 +558,7 @@ A missing FILE stamps as nil, so creating it counts as a change."
   (apply #'derivation-stamp-or (mapcar #'derivation-stamp-mtime files)))
 
 (defun derivation--git-output (directory args)
-  "Run git with ARGS in DIRECTORY and return its output, or nil on failure."
+  "Run git in DIRECTORY with ARGS and return its output, or nil on failure."
   (with-temp-buffer
     (let* ((default-directory (file-name-as-directory
                                (expand-file-name directory)))
@@ -567,15 +571,14 @@ A missing FILE stamps as nil, so creating it counts as a change."
 Untracked files are ignored, matching what Nix flakes see.  A
 repository without commits stamps HEAD as nil."
   (unless (executable-find "git")
-    (error "derivation-stamp-git: git executable not found"))
+    (error "Derivation-stamp-git: git executable not found"))
   (unless (file-directory-p directory)
-    (error "derivation-stamp-git: not a directory: %s" directory))
+    (error "Derivation-stamp-git: not a directory: %s" directory))
   (let ((directory (file-name-as-directory (expand-file-name directory))))
     (lambda ()
       (list (derivation--git-output directory '("rev-parse" "--verify" "HEAD"))
             (derivation--git-output directory '("status" "--porcelain" "-uno"))))))
 
-;;;###autoload
 (defun derivation--command-environment (forms)
   "Resolve command-input environment FORMS.
 Entries are \"VAR=VALUE\" strings or (VAR . VALUE) conses with string
@@ -604,10 +607,10 @@ COMMAND is a list (PROGRAM ARG...).  It runs asynchronously via
 working directory (default: the `default-directory' at creation).
 ENVIRONMENT is a list of \"VAR=VALUE\" strings or (VAR . VALUE)
 conses with string values, prepended to `process-environment' so it
-overrides inherited variables.  TRANSFORM post-processes stdout
-\(default `string-trim', which drops the trailing newline that most
-commands print).  STAMP, NAME and error handling are as in
-`derivation-make-input'.
+overrides inherited variables.  STAMP is as in `derivation-make-input'.
+TRANSFORM post-processes stdout \(default `string-trim', which drops the
+trailing newline that most commands print).  NAME names the input, for
+display.
 
 On a non-zero exit the input signals `derivation--failed' with the
 captured stderr (or an exit-status message when stderr is empty).  A
@@ -727,7 +730,7 @@ entries (plus EXTRA-CLEANUP), and returns the deriver."
 
 ;;;###autoload
 (defun derivation-make-deriver (command frombuf tobuf &rest args)
-  "Create a memoized function that derives TOBUF from FROMBUF via COMMAND.
+  "Create a memoized function that runs COMMAND on FROMBUF, pushing into TOBUF.
 FROMBUF and TOBUF may be buffers or buffer names.
 
 COMMAND may be:
@@ -761,9 +764,9 @@ before it finishes."
   (let ((buf (if (bufferp frombuf) frombuf (get-buffer frombuf)))
         (tbuf (if (bufferp tobuf) tobuf (get-buffer tobuf))))
     (unless (buffer-live-p tbuf)
-      (error "derivation-make-deriver: target buffer is not live"))
+      (error "Derivation-make-deriver: target buffer is not live"))
     (unless (buffer-live-p buf)
-      (error "derivation-make-deriver: source buffer is not live"))
+      (error "Derivation-make-deriver: source buffer is not live"))
     (if (stringp command)
         (let* ((job nil)
                (retry-at nil)
@@ -989,7 +992,7 @@ Installed as a variable watcher.  _OP is the change operation
 
 ;;;###autoload
 (defun derivation-make-var-deriver (func fromvar tovar)
-  "Create a memoized function that derives TOVAR from FROMVAR via FUNC.
+  "Create a memoized function that calls FUNC on FROMVAR's value and sets TOVAR.
 FUNC is called with the value of FROMVAR as its sole argument.
 The return value is assigned to TOVAR via `set'.
 
@@ -1056,12 +1059,12 @@ itself, only to its descendants."
 
 ;;;###autoload
 (defun derivation-make-section-filter (predicate frombuf tobuf)
-  "Create a memoized function that copies matching sections to TOBUF.
-FROMBUF is a buffer using magit-section (e.g., a magit buffer).
+  "Create a memoized function that uses PREDICATE to copy FROMBUF text to TOBUF.
 PREDICATE is called with each child section of FROMBUF's root, with
 FROMBUF current.  Sections for which PREDICATE returns
 non-nil have their buffer text (including text properties)
-copied to TOBUF, separated by newlines.
+copied to TOBUF, separated by newlines.  FROMBUF is a buffer using
+magit-section (e.g., a magit buffer).
 
 The returned function takes no arguments and is compatible with
 `derivation-run-hooks': it is automatically registered, and can be
@@ -1083,9 +1086,9 @@ Example that filters magit-process to show only failed commands:
   (let ((buf (if (bufferp frombuf) frombuf (get-buffer frombuf)))
         (tbuf (if (bufferp tobuf) tobuf (get-buffer tobuf))))
     (unless (buffer-live-p tbuf)
-      (error "derivation-make-section-filter: target buffer is not live"))
+      (error "Derivation-make-section-filter: target buffer is not live"))
     (unless (buffer-live-p buf)
-      (error "derivation-make-section-filter: source buffer is not live"))
+      (error "Derivation-make-section-filter: source buffer is not live"))
     (derivation--make-buffer-deriver
      buf tbuf
      (derivation--make-input
@@ -1150,7 +1153,7 @@ This sets TBUF's buffer-local `buffer-stale-function' and
     (when proc (process-exit-status proc))))
 
 (defun derivation--process-set-error (process message)
-  "Record MESSAGE as PROCESS's error, buffer-locally in its log."
+  "Record PROCESS's error as MESSAGE, buffer-locally in its log."
   (setf (derivation-process-last-error process) message)
   (let ((log (derivation-process-log process)))
     (when (buffer-live-p log)
@@ -1396,7 +1399,7 @@ STOPPINGP, and starts NEXT-SPEC when one is pending."
             (derivation-process-status process) :stopped))))
 
 (defun derivation--process-sentinel (process proc event)
-  "Handle PROC's exit for PROCESS.
+  "Handle PROCESS's child PROC exiting.
 EVENT is the sentinel string."
   (when (and (eq proc (derivation-process-process process))
              (not (process-live-p proc)))
@@ -1429,7 +1432,7 @@ EVENT is the sentinel string."
     (derivation--process-apply process t)))
 
 (defun derivation--process-change (process spec)
-  "Apply SPEC to PROCESS, reloading or restarting the child.
+  "Reconcile PROCESS against SPEC, reloading or restarting the child.
 With a live child and an ON-CHANGE hook, call the hook with the old
 and new spec.  A nil result keeps the child and records SPEC, so the
 hook can reload in place.  `:restart' (or t) stops and restarts.
@@ -1613,11 +1616,11 @@ sentinel after the old child exits."
                                         (debounce 0)
                                         on-change)
   "Create a long-running child process derived from a live spec.
-COMMAND is a non-empty list (PROGRAM ARG...).  NAME is the process
-name (default: the nondirectory part of PROGRAM, or
-\"derivation-process\" when that is not a string).  Each COMMAND
-element may be a string, a `derivation-input' or a function returning
-one.  DIRECTORY may be a string, a `derivation-input' or a function.
+NAME is the process name (default: the nondirectory part of PROGRAM,
+or \"derivation-process\" when that is not a string).  COMMAND is a
+non-empty list (PROGRAM ARG...).  Each COMMAND element may be a
+string, a `derivation-input' or a function returning one.  DIRECTORY
+may be a string, a `derivation-input' or a function.
 ENVIRONMENT is a list of \"VAR=VALUE\" strings or (VAR . VALUE)
 conses; VALUE may be a string, a `derivation-input' or a function,
 and a nil VALUE unsets VAR.  DIRECTORY defaults to the

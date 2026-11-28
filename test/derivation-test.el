@@ -16,6 +16,13 @@
 ;; License along with this file.  If not, see
 ;; <https://www.gnu.org/licenses/>.
 
+;;; Commentary:
+
+;; ERT suite for derivation: memoized inputs, stamps, buffer and
+;; variable derivers, section filters and the process hold.
+
+;;; Code:
+
 (require 'derivation)
 (require 'ert)
 
@@ -237,7 +244,7 @@
     (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation--source-is-nil-in-other-buffers ()
-  "derivation--source is nil in non-derivation buffers."
+  "`derivation--source' is nil in non-derivation buffers."
   (with-temp-buffer
     (should-not derivation--source)))
 
@@ -318,7 +325,7 @@
     (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation-rerun ()
-  "derivation-rerun re-runs the derivation, bypassing memoization."
+  "`derivation-rerun' re-runs the derivation, bypassing memoization."
   (let* ((bufs (derivation-test--with-buffers "hello"))
          (src (car bufs))
          (dst (cdr bufs))
@@ -332,7 +339,7 @@
     (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation-jump-to-source ()
-  "derivation-jump-to-source switches to the source buffer."
+  "`derivation-jump-to-source' switches to the source buffer."
   (let* ((bufs (derivation-test--with-buffers "hello"))
          (src (car bufs))
          (dst (cdr bufs))
@@ -365,7 +372,7 @@
          (src (car bufs))
          (dst (cdr bufs))
          (deriver (derivation-make-deriver
-                   (lambda (_content) (error "boom")) src dst)))
+                   (lambda (_content) (error "Boom")) src dst)))
     (funcall deriver)
     (with-current-buffer dst
       (should derivation--error)
@@ -416,7 +423,7 @@
          (calls 0)
          (flaky (lambda (c)
                   (cl-incf calls)
-                  (if (= calls 1) (error "first fails") (upcase c))))
+                  (if (= calls 1) (error "First fails") (upcase c))))
          (deriver (derivation-make-deriver flaky src dst)))
     ;; First call fails; source tick must not be consumed.
     (funcall deriver)
@@ -438,7 +445,7 @@
          (src (car bufs))
          (dst (cdr bufs))
          (calls 0)
-         (always-fails (lambda (_c) (cl-incf calls) (error "nope")))
+         (always-fails (lambda (_c) (cl-incf calls) (error "Nope")))
          (deriver (derivation-make-deriver always-fails src dst)))
     (unwind-protect
         (progn
@@ -454,7 +461,7 @@
          (src (car bufs))
          (dst (cdr bufs))
          (deriver (derivation-make-deriver
-                   (lambda (_c) (error "boom")) src dst)))
+                   (lambda (_c) (error "Boom")) src dst)))
     ;; No stderr buffer exists until a command fails.
     (funcall deriver)
     (let ((name (buffer-name
@@ -570,7 +577,7 @@
          (counter 0)
          (good (derivation-make-deriver
                 (lambda (c) (cl-incf counter) c) src2 dst2))
-         (bad (lambda () (error "broken"))))
+         (bad (lambda () (error "Broken"))))
     (let ((derivation--storage (list (cons good nil) (cons bad nil))))
       (derivation-run-hooks)
       (should (> counter 0)))
@@ -641,7 +648,7 @@
     (kill-buffer src)))
 
 (ert-deftest derivation-dead-buffers-in-run-hooks ()
-  "derivation-run-hooks handles dead source buffers gracefully."
+  "`derivation-run-hooks' handles dead source buffers gracefully."
   (skip-unless (executable-find "cat"))
   (let* ((bufs (derivation-test--with-buffers "x"))
          (src (car bufs))
@@ -665,7 +672,7 @@
 ;;; Lifecycle / register-unregister tests
 
 (ert-deftest derivation-register-unregister ()
-  "derivation-register / derivation-unregister add and remove records."
+  "`derivation-register' and `derivation-unregister' add and remove records."
   (let ((deriver (lambda () t)))
     (derivation-register deriver)
     (should (assq deriver derivation--storage))
@@ -727,7 +734,7 @@
 ;;; Rerun chain tests
 
 (ert-deftest derivation-rerun-runs-whole-chain ()
-  "derivation-rerun re-runs the full upstream chain, not just the last."
+  "`derivation-rerun' re-runs the full upstream chain, not just the last."
   (let* ((a (generate-new-buffer " *rerun-a*"))
          (b (generate-new-buffer " *rerun-b*"))
          (c (generate-new-buffer " *rerun-c*"))
@@ -772,7 +779,7 @@ B and C exposes it; the old test tampered only C and could not."
 ;;; Section filter tests
 
 (ert-deftest derivation-section-filter ()
-  "derivation-make-section-filter copies matching section text.
+  "`derivation-make-section-filter' copies matching section text.
 Without magit loaded, falls back to copying the whole buffer."
   (let* ((bufs (derivation-test--with-buffers "line1\nline2\nline3"))
          (src (car bufs))
@@ -927,7 +934,7 @@ the in-place change and triggers recomputation regardless."
       (should (equal pushed '(2 1))))))
 
 (ert-deftest derivation-make-not-auto-registered ()
-  "derivation-make returns a plain function; registration is explicit."
+  "`derivation-make' returns a plain function; registration is explicit."
   (let ((before (length derivation--storage)))
     (derivation-make (lambda () 1) (lambda (_d) nil))
     (should (= (length derivation--storage) before))))
@@ -1022,7 +1029,7 @@ the in-place change and triggers recomputation regardless."
   "A failing entries function keeps the last table and sets the error."
   (let ((fail nil))
     (let ((buf (derivation-make-tabulated
-                (lambda () (if fail (error "boom") '((a ["A" "1"]))))
+                (lambda () (if fail (error "Boom") '((a ["A" "1"]))))
                 [("Name" 20 t)]
                 :name " *deriv-test-tab*")))
       (unwind-protect
@@ -1099,7 +1106,7 @@ the in-place change and triggers recomputation regardless."
 ;;; Input and stamp tests
 
 (defun derivation-test--git (dir &rest args)
-  "Run git with ARGS in DIR, return exit status."
+  "Run git in DIR with ARGS and return the exit status."
   (with-temp-buffer
     (let ((default-directory (file-name-as-directory dir)))
       (apply #'call-process "git" nil t nil args))))

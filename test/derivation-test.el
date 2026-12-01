@@ -424,7 +424,7 @@
          (dst (cdr bufs))
          (calls 0)
          (flaky (lambda (c)
-                  (cl-incf calls)
+                  (incf calls)
                   (if (= calls 1) (error "First fails") (upcase c))))
          (deriver (derivation-make-deriver flaky src dst)))
     ;; First call fails; source tick must not be consumed.
@@ -447,7 +447,7 @@
          (src (car bufs))
          (dst (cdr bufs))
          (calls 0)
-         (always-fails (lambda (_c) (cl-incf calls) (error "Nope")))
+         (always-fails (lambda (_c) (incf calls) (error "Nope")))
          (deriver (derivation-make-deriver always-fails src dst)))
     (unwind-protect
         (progn
@@ -578,7 +578,7 @@
          (dst2 (cdr bufs2))
          (counter 0)
          (good (derivation-make-deriver
-                (lambda (c) (cl-incf counter) c) src2 dst2))
+                (lambda (c) (incf counter) c) src2 dst2))
          (bad (lambda () (error "Broken"))))
     (let ((derivation--storage (list (cons good nil) (cons bad nil))))
       (derivation-run-hooks)
@@ -662,7 +662,7 @@
          (counter 0)
          (always-works
           (derivation-make-deriver
-           (lambda (c) (cl-incf counter) c) src2 dst2)))
+           (lambda (c) (incf counter) c) src2 dst2)))
     (kill-buffer src)
     (kill-buffer dst)
     (let ((derivation--storage (list (cons deriver nil)
@@ -894,7 +894,7 @@ the in-place change and triggers recomputation regardless."
         (calls 0)
         derivation-test--baz)
     (let ((deriver (derivation-make-var-deriver
-                    (lambda (v) (cl-incf calls) (length v))
+                    (lambda (v) (incf calls) (length v))
                     'derivation-test--foo 'derivation-test--baz)))
       (funcall deriver)
       (should (= calls 1))
@@ -1127,7 +1127,7 @@ the in-place change and triggers recomputation regardless."
 (ert-deftest derivation-input-pulls-once-until-invalidated ()
   "Without a stamp, an input pulls once and then on invalidation."
   (let ((pulls 0) (value 1))
-    (let ((input (derivation-make-input (lambda () (cl-incf pulls) value))))
+    (let ((input (derivation-make-input (lambda () (incf pulls) value))))
       (should (= (derivation-input-value input) 1))
       (should (= (derivation-input-value input) 1))
       (should (= pulls 1))
@@ -1141,7 +1141,7 @@ the in-place change and triggers recomputation regardless."
   "An unchanged stamp avoids the pull; a changed stamp forces it."
   (let ((stamp 1) (pulls 0))
     (let ((input (derivation-make-input
-                  (lambda () (cl-incf pulls) stamp)
+                  (lambda () (incf pulls) stamp)
                   (lambda () stamp))))
       (should (= (derivation-input-value input) 1))
       (should (= (derivation-input-value input) 1))
@@ -1697,7 +1697,7 @@ the in-place change and triggers recomputation regardless."
                 (derivation-make-process
                  :name "deriv-test-on-change-restart"
                  :command (list "sh" "-c" "exec sleep 30" "sh" input)
-                 :on-change (lambda (_old _new) (cl-incf calls) :restart)))
+                 :on-change (lambda (_old _new) (incf calls) :restart)))
           (let ((first (derivation-process-process process)))
             (setq arg "two")
             (derivation-input-invalidate input)
@@ -1754,7 +1754,7 @@ the in-place change and triggers recomputation regardless."
                  :name "deriv-test-on-change-debounce"
                  :command (list "sh" "-c" "exec sleep 30" "sh" input)
                  :debounce 0.05
-                 :on-change (lambda (_old _new) (cl-incf calls) nil)))
+                 :on-change (lambda (_old _new) (incf calls) nil)))
           (let ((first (derivation-process-process process)))
             (setq arg "two")
             (derivation-input-invalidate input)

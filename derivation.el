@@ -499,7 +499,7 @@ value."
     (derivation--failed
      (setf (derivation-input-error input)
            (or (cadr err) (error-message-string err)))
-     (signal (car err) (cdr err)))))
+     (signal err))))
 
 (defun derivation-input-wait (input &optional timeout)
   "Return INPUT's value, waiting for asynchronous work to finish.
@@ -535,13 +535,13 @@ The next `derivation-input-value' pulls again.
 Returns INPUT, so calls chain."
   (unless (derivation-input-p input)
     (error "Derivation-input-invalidate: not a derivation-input: %S" input))
-  (cl-incf (derivation-input-generation input))
+  (incf (derivation-input-generation input))
   input)
 
 (defun derivation-stamp-always ()
   "Return a stamp that changes on every check (polling mode)."
   (let ((counter 0))
-    (lambda () (cl-incf counter))))
+    (lambda () (incf counter))))
 
 (defun derivation-stamp-or (&rest stamps)
   "Return a stamp that changes when any of STAMPS changes.
@@ -995,7 +995,7 @@ watching this symbol; when it reaches zero, the watcher is removed.")
   "Increment the generation counter for SYMBOL.
 Installed as a variable watcher.  _OP is the change operation
 \(set, makunbound, let)."
-  (cl-incf (car (gethash symbol derivation--var-watch-table))))
+  (incf (car (gethash symbol derivation--var-watch-table))))
 
 ;;;###autoload
 (defun derivation-make-var-deriver (func fromvar tovar)
@@ -1023,7 +1023,7 @@ drops the watcher once the last deriver watching FROMVAR is removed."
                 t)))
     ;; Install or bump refcount.
     (if entry
-        (cl-incf (cdr entry))
+        (incf (cdr entry))
       (puthash fromvar (cons 0 1) derivation--var-watch-table)
       (add-variable-watcher fromvar #'derivation--var-bump))
     (let ((deriver (lambda ()
@@ -1217,7 +1217,7 @@ This sets TBUF's buffer-local `buffer-stale-function' and
            (index (min (derivation-process-restart-count process)
                        (1- (length backoff))))
            (delay (nth index backoff)))
-      (cl-incf (derivation-process-restart-count process))
+      (incf (derivation-process-restart-count process))
       (setf (derivation-process-restart-timer process)
             (run-at-time delay nil
                          (lambda ()

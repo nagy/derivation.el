@@ -10,7 +10,7 @@ newer, for `replace-region-contents`. License: AGPL-3.0-or-later.
 ## Layout
 
 - `derivation.el` — single-file library, about 400 lines.
-- `test/derivation-test.el` — ERT suite, 98 tests, one file per source unit.
+- `test/derivation-test.el` — ERT suite, 85 tests, one file per source unit.
 - `flake.nix` — `nagy.emacs` config of `github:nagy/common`, which supplies
   `melpaBuild`, the ERT run, the lint gate and the dev shell. It states nothing
   about the package itself: version, description, licence, homepage and
@@ -221,7 +221,7 @@ package check, which has no git.
   The public API stays `derivation-register` and `derivation-unregister`, so
   `derivation--storage` keeps its private name until a rename lands.
 - Tests use temporary buffers and skip when an executable is missing.
-- Write a test beside every behaviour change. The suite holds 98 tests in one
+- Write a test beside every behaviour change. The suite holds 85 tests in one
   file.
 
 ## Open work

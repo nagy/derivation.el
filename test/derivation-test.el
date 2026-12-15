@@ -146,36 +146,38 @@
 
 (ert-deftest derivation-memoization ()
   "Target is not recomputed when source hasn't changed."
-  (skip-unless (executable-find "cat"))
-  (let* ((bufs (derivation-test--with-buffers "v1"))
+  (skip-unless (executable-find "sh"))
+  (let* ((dir (file-name-as-directory (make-temp-file "deriv-memo-" t)))
+         (counter (expand-file-name "count" dir))
+         (bufs (derivation-test--with-buffers "v1"))
          (src (car bufs))
          (dst (cdr bufs))
-         (deriver (derivation-make-deriver "cat" src dst)))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "v1"))))
-    (with-current-buffer dst
-      (erase-buffer)
-      (insert "tampered"))
-    (funcall deriver)
-    (with-current-buffer dst
-      (should (equal (buffer-string) "tampered")))
-    (with-current-buffer src
-      (erase-buffer)
-      (insert "v2"))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "v2"))))
-    (derivation-test--kill-buffers (list bufs))))
-
-(ert-deftest derivation-command-args ()
-  "Extra arguments to derivation-make-deriver are passed to the command."
-  (skip-unless (executable-find "tr"))
-  (let* ((bufs (derivation-test--with-buffers "abc"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver "tr" src dst "abc" "xyz")))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "xyz"))))
-    (derivation-test--kill-buffers (list bufs))))
+         (deriver (derivation-make-deriver
+                   "sh" src dst "-c"
+                   "printf x >> \"$1\"; cat" "sh" counter)))
+    (unwind-protect
+        (progn
+          (should (derivation-test--run-until
+                   (lambda () (equal (with-current-buffer dst (buffer-string))
+                                     "v1"))))
+          (should (equal (derivation-test--file-contents counter) "x"))
+          (with-current-buffer dst
+            (erase-buffer)
+            (insert "tampered"))
+          (funcall deriver)
+          (accept-process-output nil 0.05)
+          (with-current-buffer dst
+            (should (equal (buffer-string) "tampered")))
+          (should (equal (derivation-test--file-contents counter) "x"))
+          (with-current-buffer src
+            (erase-buffer)
+            (insert "v2"))
+          (should (derivation-test--run-until
+                   (lambda () (equal (with-current-buffer dst (buffer-string))
+                                     "v2"))))
+          (should (equal (derivation-test--file-contents counter) "xx")))
+      (derivation-test--kill-buffers (list bufs))
+      (delete-directory dir t))))
 
 (ert-deftest derivation-function ()
   "Derivation via an Elisp function."
@@ -188,17 +190,6 @@
       (should (equal (buffer-string) "HELLO")))
     (derivation-test--kill-buffers (list bufs))))
 
-(ert-deftest derivation-function-base64 ()
-  "Derivation via `base64-encode-string'."
-  (let* ((bufs (derivation-test--with-buffers "abc"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver #'base64-encode-string src dst)))
-    (funcall deriver)
-    (with-current-buffer dst
-      (should (equal (buffer-string) (base64-encode-string "abc"))))
-    (derivation-test--kill-buffers (list bufs))))
-
 (ert-deftest derivation-function-memoized ()
   "Function derivation is memoized like external commands."
   (let* ((bufs (derivation-test--with-buffers "x"))
@@ -208,25 +199,13 @@
     (funcall deriver)
     (should (equal (with-current-buffer dst (buffer-string)) "X"))
     (with-current-buffer dst (erase-buffer) (insert "tampered"))
+    (garbage-collect)
+    (garbage-collect)
     (funcall deriver)
     (should (equal (with-current-buffer dst (buffer-string)) "tampered"))
     (with-current-buffer src (erase-buffer) (insert "y"))
     (funcall deriver)
     (should (equal (with-current-buffer dst (buffer-string)) "Y"))
-    (derivation-test--kill-buffers (list bufs))))
-
-(ert-deftest derivation-multiple-calls ()
-  "Repeated calls without source change return cached result."
-  (skip-unless (executable-find "cat"))
-  (let* ((bufs (derivation-test--with-buffers "fixed"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver "cat" src dst)))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "fixed"))))
-    (dotimes (_ 5)
-      (funcall deriver)
-      (should (equal (with-current-buffer dst (buffer-string)) "fixed")))
     (derivation-test--kill-buffers (list bufs))))
 
 
@@ -242,11 +221,6 @@
       (should (bufferp (car derivation--source)))
       (should (functionp (cdr derivation--source))))
     (derivation-test--kill-buffers (list bufs))))
-
-(ert-deftest derivation--source-is-nil-in-other-buffers ()
-  "`derivation--source' is nil in non-derivation buffers."
-  (with-temp-buffer
-    (should-not derivation--source)))
 
 ;;; Auto-revert integration tests
 
@@ -386,12 +360,13 @@
 (ert-deftest derivation-mode-line-form-nil-when-not-set ()
   "The :eval form returns nil in non-derived buffers."
   (with-temp-buffer
+    (should-not derivation--source)
     (should-not (eval (cadr derivation-mode-line)))))
 
 ;;; Error handling tests
 
 (ert-deftest derivation-failure-keeps-last-good ()
-  "When a command fails, the target keeps its last good render."
+  "A failing command keeps the last good render and recovers after a fix."
   (skip-unless (executable-find "sh"))
   (let* ((bufs (derivation-test--with-buffers "good"))
          (src (car bufs))
@@ -415,6 +390,12 @@
       ;; The captured error is the child's stderr alone: no exit line from
       ;; the hidden process `:stderr' pipes through.
       (should (equal derivation--error "errmsg")))
+    ;; Fix it.
+    (with-current-buffer src (erase-buffer) (insert "good again"))
+    (should (derivation-test--run-until
+             (lambda () (equal (with-current-buffer dst (buffer-string))
+                                "good again"))))
+    (should-not (with-current-buffer dst derivation--error))
     (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation-failure-retries-same-source ()
@@ -458,13 +439,16 @@
       (derivation-test--kill-buffers (list bufs)))))
 
 (ert-deftest derivation-stderr-buffer-killed-on-unregister ()
-  "A failed command's hidden stderr buffer dies on unregister."
+  "A failed command's hidden error buffer is lazy and dies on unregister."
   (let* ((bufs (derivation-test--with-buffers "x"))
          (src (car bufs))
          (dst (cdr bufs))
          (deriver (derivation-make-deriver
                    (lambda (_c) (error "Boom")) src dst)))
-    ;; No stderr buffer exists until a command fails.
+    ;; No error buffer exists until a derivation fails.
+    (should-not (seq-find
+                 (lambda (b) (string-match-p "derivation-err" (buffer-name b)))
+                 (buffer-list)))
     (funcall deriver)
     (let ((name (buffer-name
                  (car (seq-filter
@@ -474,36 +458,6 @@
       (derivation-unregister deriver)
       (should-not (get-buffer name)))
     (derivation-test--kill-buffers (list bufs))))
-
-(ert-deftest derivation-stderr-buffer-lazy ()
-  "The stderr buffer is not created until a command fails."
-  (let* ((bufs (derivation-test--with-buffers "x"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver #'identity src dst)))
-    (unwind-protect
-        (progn
-          (funcall deriver)
-          (should-not (seq-find
-                       (lambda (b) (string-match-p "derivation-err" (buffer-name b)))
-                       (buffer-list))))
-      (derivation-unregister deriver)
-      (derivation-test--kill-buffers (list bufs)))))
-
-(ert-deftest derivation-var-watcher-removed-on-unregister ()
-  "Unregistering the last var deriver removes the variable watcher."
-  ;; Use fresh uninterned symbols so other tests' watchers do not
-  ;; inflate the refcount for this source.
-  (let* ((sym (make-symbol "derivation-test-var"))
-         (out (make-symbol "derivation-test-out")))
-    (set sym '(1 2 3))
-    (let ((deriver (derivation-make-var-deriver #'length sym out)))
-      (should (gethash sym derivation--var-watch-table))
-      (should (memq #'derivation--var-bump (get-variable-watchers sym)))
-      (derivation-unregister deriver)
-      (should-not (gethash sym derivation--var-watch-table))
-      ;; The watcher itself must be gone, not just the table entry.
-      (should-not (memq #'derivation--var-bump (get-variable-watchers sym))))))
 
 (ert-deftest derivation-var-watcher-refcount ()
   "Two derivers on the same source keep the watcher until both go."
@@ -518,32 +472,6 @@
       (derivation-unregister d2)
       (should-not (gethash sym derivation--var-watch-table))
       (should-not (memq #'derivation--var-bump (get-variable-watchers sym))))))
-
-(ert-deftest derivation-failure-recovers ()
-  "After a failure, fixing the source restores the derivation."
-  (skip-unless (executable-find "sh"))
-  (let* ((bufs (derivation-test--with-buffers "good"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver
-                   "sh" src dst "-c"
-                   "if grep -q '^bad' /dev/stdin; then echo err >&2; exit 1; else cat; fi")))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "good"))))
-    (should-not (with-current-buffer dst derivation--error))
-    ;; Make it fail.
-    (with-current-buffer src (erase-buffer) (insert "bad content"))
-    (funcall deriver)
-    (should (derivation-test--run-until
-             (lambda () (with-current-buffer dst derivation--error))))
-    (should (equal (with-current-buffer dst (buffer-string)) "good"))
-    ;; Fix it.
-    (with-current-buffer src (erase-buffer) (insert "good again"))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string))
-                                "good again"))))
-    (should-not (with-current-buffer dst derivation--error))
-    (derivation-test--kill-buffers (list bufs))))
 
 (ert-deftest derivation-function-error-keeps-last-good ()
   "When the Elisp function signals, the last good output is preserved."
@@ -597,27 +525,6 @@
     (should (derivation-test--run-until
              (lambda () (equal (with-current-buffer dst (buffer-string))
                                 "héllo wörld ★"))))
-    (derivation-test--kill-buffers (list bufs))))
-
-;;; GC survival tests
-
-(ert-deftest derivation-memo-survives-gc ()
-  "Memoization cache is not wiped by garbage collection."
-  (skip-unless (executable-find "cat"))
-  (let* ((bufs (derivation-test--with-buffers "v1"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-deriver "cat" src dst)))
-    (should (derivation-test--run-until
-             (lambda () (equal (with-current-buffer dst (buffer-string)) "v1"))))
-    ;; Tamper target.
-    (with-current-buffer dst (erase-buffer) (insert "tampered"))
-    ;; Force several GC cycles.
-    (garbage-collect)
-    (garbage-collect)
-    (funcall deriver)
-    ;; Memoization should still hold: tick hasn't changed, no overwrite.
-    (should (equal (with-current-buffer dst (buffer-string)) "tampered"))
     (derivation-test--kill-buffers (list bufs))))
 
 ;;; Dead buffer tests
@@ -735,24 +642,6 @@
 
 ;;; Rerun chain tests
 
-(ert-deftest derivation-rerun-runs-whole-chain ()
-  "`derivation-rerun' re-runs the full upstream chain, not just the last."
-  (let* ((a (generate-new-buffer " *rerun-a*"))
-         (b (generate-new-buffer " *rerun-b*"))
-         (c (generate-new-buffer " *rerun-c*"))
-         (d1 (derivation-make-deriver #'upcase a b))
-         (d2 (derivation-make-deriver #'downcase b c)))
-    (with-current-buffer a (insert "xYz"))
-    (unwind-protect
-        (progn
-          (derivation-run-hooks)
-          (with-current-buffer c (erase-buffer) (insert "tampered"))
-          (with-current-buffer c (derivation-rerun))
-          (should (equal (with-current-buffer c (buffer-string)) "xyz")))
-      (derivation-unregister d1)
-      (derivation-unregister d2)
-      (kill-buffer a) (kill-buffer b) (kill-buffer c))))
-
 (ert-deftest derivation-rerun-refreshes-stale-intermediate ()
   "Rerun must refresh a stale intermediate before the downstream target.
 
@@ -781,7 +670,7 @@ B and C exposes it; the old test tampered only C and could not."
 ;;; Section filter tests
 
 (ert-deftest derivation-section-filter ()
-  "`derivation-make-section-filter' copies matching section text.
+  "`derivation-make-section-filter' copies whole buffer text and memoizes.
 Without magit loaded, falls back to copying the whole buffer."
   (let* ((bufs (derivation-test--with-buffers "line1\nline2\nline3"))
          (src (car bufs))
@@ -792,17 +681,6 @@ Without magit loaded, falls back to copying the whole buffer."
     (with-current-buffer dst
       (should (equal (buffer-string) "line1\nline2\nline3"))
       (should derivation--source))
-    (derivation-test--kill-buffers (list bufs))))
-
-(ert-deftest derivation-section-filter-memoized ()
-  "Section filter is memoized on source buffer tick."
-  (let* ((bufs (derivation-test--with-buffers "initial"))
-         (src (car bufs))
-         (dst (cdr bufs))
-         (deriver (derivation-make-section-filter
-                   (lambda (_) t) src dst)))
-    (funcall deriver)
-    (should (equal (with-current-buffer dst (buffer-string)) "initial"))
     (with-current-buffer dst (erase-buffer) (insert "tampered"))
     (funcall deriver)
     (should (equal (with-current-buffer dst (buffer-string)) "tampered"))
@@ -843,7 +721,8 @@ root must not duplicate the whole buffer text."
                                      'derivation-test--baz)))
       (funcall deriver)
       (should (equal derivation-test--baz
-                     (length derivation-test--foo))))))
+                     (length derivation-test--foo)))
+      (derivation-unregister deriver))))
 
 (ert-deftest derivation-var-memoization ()
   "Variable derivation is memoized when source hasn't changed."
@@ -855,7 +734,8 @@ root must not duplicate the whole buffer text."
       (should (equal derivation-test--baz 3))
       (setq derivation-test--baz 99)
       (funcall deriver)
-      (should (equal derivation-test--baz 99)))))
+      (should (equal derivation-test--baz 99))
+      (derivation-unregister deriver))))
 
 (ert-deftest derivation-var-source-change ()
   "Variable derivation recomputes when source variable changes."
@@ -867,7 +747,8 @@ root must not duplicate the whole buffer text."
       (should (equal derivation-test--baz 3))
       (setq derivation-test--foo (list 1 2 3 4 5))
       (funcall deriver)
-      (should (equal derivation-test--baz 5)))))
+      (should (equal derivation-test--baz 5))
+      (derivation-unregister deriver))))
 
 (ert-deftest derivation-var-mutation ()
   "Variable derivation catches in-place mutations via equal fallback.
@@ -886,7 +767,8 @@ the in-place change and triggers recomputation regardless."
       (should (equal derivation-test--baz 3))
       (setcdr (last derivation-test--foo) '(4))
       (funcall deriver)
-      (should (equal derivation-test--baz 4)))))
+      (should (equal derivation-test--baz 4))
+      (derivation-unregister deriver))))
 
 (ert-deftest derivation-var-let-rebind-equal-no-recompute ()
   "A `let' rebinding to an `equal' value does not recompute."
@@ -906,18 +788,8 @@ the in-place change and triggers recomputation regardless."
       ;; A real change still recomputes.
       (setq derivation-test--foo (list 1 2 3 4))
       (funcall deriver)
-      (should (= calls 2)))))
-
-(ert-deftest derivation-var-multiple-calls ()
-  "Repeated calls without source change don't re-derive."
-  (let ((derivation-test--foo (list 1 2 3))
-        derivation-test--baz)
-    (let ((deriver (derivation-make-var-deriver #'length 'derivation-test--foo
-                                     'derivation-test--baz)))
-      (funcall deriver)
-      (dotimes (_ 10)
-        (funcall deriver)
-        (should (equal derivation-test--baz 3))))))
+      (should (= calls 2))
+      (derivation-unregister deriver))))
 
 ;;; Generic data derivation tests
 
@@ -1184,24 +1056,22 @@ the in-place change and triggers recomputation regardless."
     (should-not (equal before (funcall stamp)))))
 
 (ert-deftest derivation-stamp-mtime-tracks-file ()
-  "The mtime stamp changes after a file update."
-  (let* ((file (make-temp-file "deriv-stamp-"))
+  "A missing file stamps as nil; an existing file tracks mtime."
+  (let* ((dir (file-name-as-directory (make-temp-file "deriv-stamp-" t)))
+         (file (expand-file-name "file" dir))
          (stamp (derivation-stamp-mtime file)))
     (unwind-protect
-        (let ((before (funcall stamp)))
-          (should (equal before (funcall stamp)))
-          (set-file-times file (time-add (current-time) 10))
-          (should-not (equal before (funcall stamp))))
-      (delete-file file))))
-
-(ert-deftest derivation-stamp-mtime-missing-file ()
-  "A missing file stamps as nil."
-  (should-not (funcall (derivation-stamp-mtime
-                        (expand-file-name "deriv-does-not-exist"
-                                          temporary-file-directory)))))
+        (progn
+          (should-not (funcall stamp))
+          (with-temp-file file (insert "one"))
+          (let ((before (funcall stamp)))
+            (should (equal before (funcall stamp)))
+            (set-file-times file (time-add (current-time) 10))
+            (should-not (equal before (funcall stamp)))))
+      (delete-directory dir t))))
 
 (ert-deftest derivation-stamp-git-tracks-head-and-worktree ()
-  "The git stamp changes on commit and on tracked modifications."
+  "The git stamp tracks HEAD and tracked edits and ignores untracked files."
   (skip-unless (executable-find "git"))
   (let ((dir (make-temp-file "deriv-git-" t)))
     (unwind-protect
@@ -1217,24 +1087,25 @@ the in-place change and triggers recomputation regardless."
           (let* ((stamp (derivation-stamp-git dir))
                  (before (funcall stamp)))
             (should (equal before (funcall stamp)))
+            (with-temp-file (expand-file-name "untracked.txt" dir)
+              (insert "ignored"))
+            (should (equal before (funcall stamp)))
             (with-temp-file (expand-file-name "a.txt" dir) (insert "two"))
-            (should-not (equal before (funcall stamp)))))
+            (should-not (equal before (funcall stamp)))
+            (should (zerop (derivation-test--git dir "add" "a.txt")))
+            (should (zerop (derivation-test--git dir "commit" "-q" "-m" "two")))
+            (let ((after-commit (funcall stamp)))
+              (should-not (equal before after-commit))
+              (should (equal after-commit (funcall stamp))))))
       (delete-directory dir t))))
 
-(ert-deftest derivation-command-input ()
-  "A command input captures and trims stdout."
-  (skip-unless (executable-find "sh"))
-  (let ((input (derivation-make-command-input
-                '("sh" "-c" "printf 'hello\\n'"))))
-    (should (equal (derivation-input-wait input) "hello"))))
-
 (ert-deftest derivation-command-input-async ()
-  "The first read signals pending; wait returns the value."
+  "The first read signals pending; wait returns trimmed stdout."
   (skip-unless (executable-find "sh"))
   (let ((input (derivation-make-command-input
-                '("sh" "-c" "sleep 0.2; printf hi"))))
+                '("sh" "-c" "sleep 0.2; printf 'hello\\n'"))))
     (should-error (derivation-input-value input) :type 'derivation--pending)
-    (should (equal (derivation-input-wait input 3) "hi"))))
+    (should (equal (derivation-input-wait input 3) "hello"))))
 
 (ert-deftest derivation-async-retry-cooldown ()
   "A failed command waits before starting another job."
